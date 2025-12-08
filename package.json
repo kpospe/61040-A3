@@ -1,26 +1,27 @@
 {
   "name": "gemini-schedule-demo",
   "version": "1.0.0",
-  "description": "A demo application showing how to use Google's Gemini API to create student schedules",
-  "main": "dist/dayplanner-tests.js",
+  "description": "AI-augmented availability planner for team scheduling",
+  "main": "dist/server.js",
   "scripts": {
     "build": "tsc",
-    "start": "npm run build && node dist/dayplanner-tests.js",
-    "dev": "ts-node --transpile-only dayplanner-tests.ts",
-    "test": "npm run build && node dist/dayplanner-tests.js",
-    "manual": "npm run build && node -e \"require('./dist/dayplanner-tests.js').testManualScheduling()\"",
-    "llm": "npm run build && node -e \"require('./dist/dayplanner-tests.js').testLLMScheduling()\"",
-    "mixed": "npm run build && node -e \"require('./dist/dayplanner-tests.js').testMixedScheduling()\""
+    "start": "npm run build && node dist/server.js",
+    "dev": "ts-node --transpile-only server.ts",
+    "test": "npm run build && node dist/server.js",
+    "test:unit": "vitest run",
+    "exp1": "npm run build && node dist/availability-tests.js scenario1 base",
+    "exp2": "npm run build && node dist/availability-tests.js scenario2 minimal",
+    "exp3": "npm run build && node dist/availability-tests.js scenario3 maximal"
   },
-  "keywords": ["gemini", "ai", "schedule", "student", "demo", "typescript"],
-  "author": "Student Demo",
-  "license": "MIT",
   "dependencies": {
-    "@google/generative-ai": "^0.21.0"
+    "@google/generative-ai": "^0.21.0",
+    "@types/express": "^5.0.6",
+    "express": "^5.2.1"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "ts-node": "^10.9.0",
     "typescript": "^5.0.0",
-    "ts-node": "^10.9.0"
+    "vitest": "^4.0.15"
   }
 }

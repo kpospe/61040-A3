@@ -1,0 +1,326 @@
+// availability-llm.ts
+//
+// Core logic for the AI-augmented Availability concept:
+// - builds prompts
+// - calls Gemini
+// - validates and normalizes the JSON response
+// - (optionally) recomputes overlaps as a safety net
+
+import { LLMClient } from "./gemini-llm";
+import {
+  AvailabilityMessage,
+  LLMAvailabilityResponse,
+  ParsedAvailability,
+  OverlapWindow,
+  TimeBlock,
+} from "./availability-types";
+import { basePrompt, minimalPrompt, maximalPrompt } from "./prompts";
+
+export type PromptLevel = "minimal" | "base" | "maximal";
+
+export interface AvailabilityPlannerOptions {
+  timezone: string;
+  windowDescription: string;
+  promptLevel: PromptLevel;
+}
+
+export class AvailabilityPlanner {
+  private llm: LLMClient;
+
+  constructor(llm: LLMClient) {
+    this.llm = llm;
+  }
+
+  buildPrompt(
+    messages: AvailabilityMessage[],
+    options: AvailabilityPlannerOptions
+  ): string {
+    const messagesJson = JSON.stringify(messages, null, 2);
+    const { timezone, windowDescription, promptLevel } = options;
+
+    if (promptLevel === "minimal") {
+      return minimalPrompt(messagesJson, timezone);
+    } else if (promptLevel === "base") {
+      return basePrompt(messagesJson, timezone, windowDescription);
+    } else {
+      return maximalPrompt(messagesJson, timezone, windowDescription);
+    }
+  }
+
+  /**
+   * High-level API: given messages + options, call LLM and return validated result.
+   */
+  async plan(
+    messages: AvailabilityMessage[],
+    options: AvailabilityPlannerOptions
+  ): Promise<LLMAvailabilityResponse> {
+    const prompt = this.buildPrompt(messages, options);
+    const rawText = await this.llm.generate(prompt);
+    const parsed = this.parseAndValidate(rawText, messages);
+    Availability[];
+      overlaps: OverlapWindow[];
+    const overlaps = parsed.overlaps?.length
+      ? parsed.overlaps
+      : computeOverlaps(parsed.availability);
+
+    return {
+      availability: parsed.availability,
+      overlaps,
+    };
+  }
+
+    /**
+   * Parse raw LLM output, enforce JSON validity and structural invariants.
+   *
+   * Validators implemented here:
+   *  1) Response must be valid JSON with top-level { availability, overlaps }.
+   *  2) Every block must have start < end (as timestamps).
+   *  3) Every overlap must:
+   *       - have start < end
+   *       - reference only known userIds
+   *       - be entirely covered by at least one availability block
+   *         for each listed userId.
+   */
+parseAndValidate(raw: string): LLMAvailabilityResponse {
+    const cleaned = stripJsonGarbage(raw);
+
+    let parsed: LLMAvailabilityResponse;
+    try {
+      parsed = JSON.parse(cleaned) as LLMAvailabilityResponse;
+    } catch (e) {
+      throw new Error(
+        `LLM output was not valid JSON. Raw text:\n${raw}\n\nError: ${String(
+          e
+        )}`
+      );
+    }
+
+    // Basic shape checks
+    if (!parsed || !Array.isArray(parsed.availability) || !Array.isArray(parsed.overlaps)) {
+      throw new Error(
+        `LLM output JSON missing required fields "availability" or "overlaps". Raw text:\n${raw}`
+      );
+    }
+
+    // Collect known users
+    const knownUserIds = new Set<string>();
+    for (const entry of parsed.availability) {
+      if (!entry || typeof entry.userId !== "string") {
+        throw new Error(
+          `Invalid availability entry: missing or non-string userId.\nEntry: ${JSON.stringify(
+            entry
+          )}`
+        );
+      }
+      knownUserIds.add(entry.userId);
+
+      if (!Array.isArray(entry.blocks)) {
+        throw new Error(
+          `Invalid availability entry for user ${entry.userId}: blocks is not an array.`
+        );
+      }
+
+      // Validate each block
+      for (const block of entry.blocks) {
+        if (!block || typeof block.start !== "string" || typeof block.end !== "string") {
+          throw new Error(
+            `Invalid block for user ${entry.userId}: must have string start/end.\nBlock: ${JSON.stringify(
+              block
+            )}`
+          );
+        }
+
+        const start = new Date(block.start);
+        const end = new Date(block.end);
+
+        if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+          throw new Error(
+            `Invalid date strings in block for user ${entry.userId}.\nBlock: ${JSON.stringify(
+              block
+            )}`
+          );
+        }
+
+        if (!(start < end)) {
+          throw new Error(
+            `Block start must be before end for user ${entry.userId}.\nBlock: ${JSON.stringify(
+              block
+            )}`
+          );
+        }
+      }
+    }
+
+    // Validate overlaps
+    for (const overlap of parsed.overlaps) {
+      if (
+        !overlap ||
+        typeof overlap.start !== "string" ||
+        typeof overlap.end !== "string" ||
+        !Array.isArray(overlap.availableUserIds)
+      ) {
+        throw new Error(
+          `Invalid overlap entry: must have start, end, and availableUserIds.\nOverlap: ${JSON.stringify(
+            overlap
+          )}`
+        );
+      }
+
+      const oStart = new Date(overlap.start);
+      const oEnd = new Date(overlap.end);
+
+      if (Number.isNaN(oStart.getTime()) || Number.isNaN(oEnd.getTime())) {
+        throw new Error(
+          `Invalid date strings in overlap.\nOverlap: ${JSON.stringify(overlap)}`
+        );
+      }
+
+      if (!(oStart < oEnd)) {
+        throw new Error(
+          `Overlap start must be before end.\nOverlap: ${JSON.stringify(overlap)}`
+        );
+      }
+
+      for (const uid of overlap.availableUserIds) {
+        if (!knownUserIds.has(uid)) {
+          throw new Error(
+            `Overlap references unknown userId "${uid}".\nOverlap: ${JSON.stringify(
+              overlap
+            )}`
+          );
+        }
+
+        const userAvail = parsed.availability.find((a) => a.userId === uid);
+        if (!userAvail) {
+          throw new Error(
+            `Internal error: userId "${uid}" not found in availability list.`
+          );
+        }
+
+        const covered = userAvail.blocks.some((block) => {
+          const bStart = new Date(block.start);
+          const bEnd = new Date(block.end);
+          // Block must fully cover overlap interval
+          return bStart <= oStart && bEnd >= oEnd;
+        });
+
+        if (!covered) {
+          throw new Error(
+            `Overlap ${overlap.start}–${overlap.end} lists user "${uid}" but is not fully covered by any of their blocks.`
+          );
+        }
+      }
+    }
+
+    return parsed;
+  }
+}
+
+/**
+ * Basic overlap computation as a fallback if the LLM doesn't provide overlaps.
+ * Very simple sweep algorithm.
+ */
+export function computeOverlaps(
+  availability: ParsedAvailability[],
+  minUsers = 2,
+  minMinutes = 30
+): OverlapWindow[] {
+  type Endpoint = {
+    time: number;
+    userId: string;
+    kind: "start" | "end";
+  };
+
+  const endpoints: Endpoint[] = [];
+  for (const entry of availability) {
+    for (const block of entry.blocks) {
+      const startMs = Date.parse(block.start);
+      const endMs = Date.parse(block.end);
+      if (isNaN(startMs) || isNaN(endMs) || endMs <= startMs) continue;
+      endpoints.push({ time: startMs, userId: entry.userId, kind: "start" });
+      endpoints.push({ time: endMs, userId: entry.userId, kind: "end" });
+    }
+  }
+
+  endpoints.sort((a, b) => a.time - b.time || (a.kind === "end" ? -1 : 1));
+
+  const active = new Set<string>();
+  const overlaps: OverlapWindow[] = [];
+  let lastChangeTime: number | null = null;
+
+  for (const ep of endpoints) {
+    if (lastChangeTime !== null && active.size >= minUsers) {
+      const durationMinutes = (ep.time - lastChangeTime) / 60000;
+      if (durationMinutes >= minMinutes) {
+        overlaps.push({
+          start: new Date(lastChangeTime).toISOString(),
+          end: new Date(ep.time).toISOString(),
+          availableUserIds: Array.from(active).sort(),
+        });
+      }
+    }
+
+    if (ep.kind === "start") {
+      active.add(ep.userId);
+    } else {
+      active.delete(ep.userId);
+    }
+    lastChangeTime = ep.time;
+  }
+
+  return mergeAdjacentOverlaps(overlaps);
+}
+
+function mergeAdjacentOverlaps(windows: OverlapWindow[]): OverlapWindow[] {
+  if (windows.length === 0) return [];
+  const sorted = [...windows].sort(
+    (a, b) => Date.parse(a.start) - Date.parse(b.start)
+  );
+  const result: OverlapWindow[] = [];
+  let current = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const next = sorted[i];
+    if (
+      current.end === next.start &&
+      sameUsers(current.availableUserIds, next.availableUserIds)
+    ) {
+      current = {
+        ...current,
+        end: next.end,
+      };
+    } else {
+      result.push(current);
+      current = next;
+    }
+  }
+  result.push(current);
+  return result;
+}
+
+function sameUsers(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sa = new Set(a);
+  for (const x of b) {
+    if (!sa.has(x)) return false;
+  }
+  return true;
+}
+
+function looksLikeIso(s: string): boolean {
+  // Super loose ISO-ish check: contains "T" and either "Z" or "+/-hh"
+  return /T.+(Z|[+-]\d{2}:?\d{2})$/.test(s);
+}
+
+function stripJsonGarbage(text: string): string {
+  // Many LLMs wrap JSON in ```json ... ```; strip if present.
+  const trimmed = text.trim();
+  if (trimmed.startsWith("```")) {
+    const withoutFence = trimmed.replace(/^```[a-zA-Z]*\s*/, "").replace(
+      /```$/,
+      ""
+    );
+    return withoutFence.trim();
+  }
+  return trimmed;
+}

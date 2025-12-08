@@ -1,182 +1,501 @@
-# DayPlanner 
-A simple day planner. This implementation focuses on the core concept of organizing activities for a single day with both manual and AI-assisted scheduling.
+# Assignment 3: An AI-Augmented Concept
 
-## Concept: DayPlanner
+## Augmenting the Design of a Concept
 
-**Purpose**: Help you organize activities for a single day  
-**Principle**: You can add activities one at a time, assign them to times, and then observe the completed schedule
+**Reminder:**
+Type Definitions (generic types used below)
 
-### Core State
-- **Activities**: Set of activities with title, duration, and optional startTime
-- **Assignments**: Set of activity-to-time assignments
-- **Time System**: All times in half-hour slots starting at midnight (0 = 12:00 AM, 13 = 6:30 AM)
+- **User** — An abstract identifier for a person (e.g., team member).  
+- **TimeWindow** — A half-open interval with fields `start` and `end` where `start < end`.  
+- **Location** — A simple descriptor for where a session happens (e.g., room name, address).  
+- **Code** — A short authentication token (e.g., 4–6 digit string) used for check-in.  
 
-### Core Actions
-- `addActivity(title: string, duration: number): Activity`
-- `removeActivity(activity: Activity)`
-- `assignActivity(activity: Activity, startTime: number)`
-- `unassignActivity(activity: Activity)`
-- `requestAssignmentsFromLLM()` - AI-assisted scheduling with hardwired preferences
+These are generic types so the implementation can later bind them to specific representations (e.g., a particular time library or ID type).
 
-## Prerequisites
+---
 
-- **Node.js** (version 14 or higher)
-- **TypeScript** (will be installed automatically)
-- **Google Gemini API Key** (free at [Google AI Studio](https://makersuite.google.com/app/apikey))
+### Concept Selection
 
-## Quick Setup
+**Concept chosen:**
+I have decided to augment my `Availability[User, TimeWindow]` concept from [Assignment 2](https://github.com/kpospe/61040-portfolio/blob/main/assignments/assignment2.md).
 
-### 0. Clone the repo locally and navigate to it
-```cd intro-gemini-schedule```
+**Original intent (manual version):**
 
-### 1. Install Dependencies
+Availability stores, for each user, a snapshot of their free TimeWindows (“I’m free Saturday 2–5pm”) that other concepts (e.g., scheduling polls) can use to compute overlaps.
+Users update these snapshots by manually specifying concrete time ranges.
 
-```bash
-npm install
+**Augmentation idea:**  
+
+In practice, teammates rarely provide structured windows;
+they write things like “free after lab Thursday” or “any time before 3 on Friday” in group chats.
+The AI augmentation uses an LLM to interpret these free-form messages into precise TimeWindows, so users can type naturally while still ending up with structured availability that the rest of the system can consume.
+
+---
+
+### Original Concept Spec
+
+**concept** Availability[User, TimeWindow]
+
+**Purpose**  
+Capture up-to-date availability windows per user for later composition.
+
+**Principle**  
+Users (or an importer) post availability windows,
+Each user has a current “snapshot” that can be replaced wholesale.
+Individual historical edits are not tracked.
+
+**State**
+
+```text
+a set of Snapshot with
+  an owner User
+  a windows set of TimeWindow
+  a version Number
 ```
 
-### 2. Add Your API Key
+**Invariants**
 
-**Why use a template?** The `config.json` file contains your private API key and should never be committed to version control. The template approach lets you:
-- Keep the template file in git (safe to share)
-- Create your own `config.json` locally (keeps your API key private)
-- Easily set up the project on any machine
+For any snapshot:
 
-**Step 1:** Copy the template file:
-```bash
-cp config.json.template config.json
+- Windows are pairwise non-overlapping.  
+- For every `window in windows`, `window.start < window.end`.
+
+**Actions**
+
+```text
+updateSnapshot (owner: User, windows: Set<TimeWindow>, version: Number): (snapshot: Snapshot)
+  requires for all window in windows, window.start < window.end
+  effects
+           if a Snapshot exists for owner and version >= current.version then
+             update its windows and version
+           else
+             create a new Snapshot for owner with these windows and version
+           return that Snapshot
 ```
 
-**Step 2:** Edit `config.json` and add your API key:
-```json
-{
-  "apiKey": "YOUR_GEMINI_API_KEY_HERE"
-}
+```text
+clear (owner: User)
+  requires a snapshot for owner exists
+  effects  remove the snapshot for owner
 ```
 
-**To get your API key:**
-1. Go to [Google AI Studio](https://makersuite.google.com/app/apikey)
-2. Sign in with your Google account
-3. Click "Create API Key"
-4. Copy the key and paste it into `config.json` (replacing `YOUR_GEMINI_API_KEY_HERE`)
-
-### 3. Run the Application
-
-**Run all test cases:**
-```bash
-npm start
+```text
+get (owner: User): (windows: Set<TimeWindow>)
+  requires a snapshot for owner exists
+  effects  return windows for that snapshot (no mutation)
 ```
 
-**Run specific test cases:**
-```bash
-npm run manual    # Manual scheduling only
-npm run llm       # LLM-assisted scheduling only
-npm run mixed     # Mixed manual + LLM scheduling
+---
+
+### My AI-Augmented Concept Spec
+
+As specified later in the assignment, the file [availability.spec](availability.spec) contains my AI-Augmented Concept Specification.
+The Concept is also replicated below with some extra notes that helped me put it together (e.g. invariants, intention).
+
+### Concept: `Availability[User, TimeWindow]` — AI-Augmented Version
+
+**purpose**  
+capture up-to-date availability windows per user from either manual time ranges or natural-language descriptions interpreted by an LLM
+
+**principle**
+
+- a user can update their availability either by:
+
+1. manually selecting concrete TimeWindows; or  
+2. typing natural-language descriptions of when they are free, which the system passes to an LLM along with scheduling context to infer candidate TimeWindows.
+
+- The user can review and confirm these suggestions before they replace their snapshot, so the concept still stores only validated, structured windows.
+
+- The augmented version preserves all manual behavior: users can still call `updateSnapshot` directly with explicit TimeWindows if they prefer.
+
+**state**
+
+```text
+a set of Snapshot with  
+  an owner User 
+  a windows set of TimeWindow  
+  a version Number
 ```
 
-## File Structure
+*(unchanged from the original; AI suggestions are returned from actions but not stored as separate state — only confirmed windows are committed into snapshots.)*
 
-```
-dayplanner/
-├── package.json              # Dependencies and scripts
-├── tsconfig.json             # TypeScript configuration
-├── config.json               # Your Gemini API key
-├── dayplanner-types.ts       # Core type definitions
-├── dayplanner.ts             # DayPlanner class implementation
-├── dayplanner-llm.ts         # LLM integration
-├── dayplanner-tests.ts       # Test cases and examples
-├── dist/                     # Compiled JavaScript output
-└── README.md                 # This file
-```
+**invariants**
 
-## Test Cases
+- for any snapshot, windows are pairwise non-overlapping  
+- for every window in windows, window.start < window.end
 
-The application includes three comprehensive test cases:
+*(unchanged)*
 
-### 1. Manual Scheduling
-Demonstrates adding activities and manually assigning them to time slots:
+**actions (manual, unchanged)**
 
-```typescript
-const planner = new DayPlanner();
-const breakfast = planner.addActivity('Breakfast', 1); // 30 minutes
-planner.assignActivity(breakfast, 14); // 7:00 AM
+```text
+updateSnapshot (owner: User, windows: Set<TimeWindow>, version: Number): (snapshot: Snapshot)
+  requires for all window in windows, window.start < window.end
+  effects
+           if a Snapshot exists for owner and version >= current.version then
+             update its windows and version
+           else
+             create a new Snapshot for owner with these windows and version
+           return that Snapshot
 ```
 
-### 2. LLM-Assisted Scheduling
-Shows AI-powered scheduling with hardwired preferences:
-
-```typescript
-const planner = new DayPlanner();
-planner.addActivity('Morning Jog', 2);
-planner.addActivity('Math Homework', 4);
-await llm.requestAssignmentsFromLLM(planner);
+```text
+clear (owner: User)
+  requires a snapshot for owner exists
+  effects  remove the snapshot for owner
 ```
 
-### 3. Mixed Scheduling
-Combines manual assignments with AI assistance for remaining activities.
-
-## Sample Output
-
-```
-📅 Daily Schedule
-==================
-7:00 AM - Breakfast (30 min)
-8:00 AM - Morning Workout (1 hours)
-10:00 AM - Study Session (1.5 hours)
-1:00 PM - Lunch (30 min)
-3:00 PM - Team Meeting (1 hours)
-7:00 PM - Dinner (30 min)
-9:00 PM - Evening Reading (1 hours)
-
-📋 Unassigned Activities
-========================
-All activities are assigned!
+```text
+get (owner: User): (windows: Set<TimeWindow>)
+  requires a snapshot for owner exists
+  effects  return windows for that snapshot (no mutation)
 ```
 
-## Key Features
+**new AI-powered actions**
 
-- **Simple State Management**: Activities and assignments stored in memory
-- **Flexible Time System**: Half-hour slots from midnight (0-47)
-- **Query-Based Display**: Schedule generated on-demand, not stored sorted
-- **AI Integration**: Hardwired preferences in LLM prompt (no external hints)
-- **Conflict Detection**: Prevents overlapping activities
-- **Clean Architecture**: First principles implementation with no legacy code
+**AI Interpret Availability**
 
-## LLM Preferences (Hardwired)
+*Intended implementation:*
 
-The AI uses these built-in preferences:
-- Exercise activities: Morning (6:00 AM - 10:00 AM)
-- Study/Classes: Focused hours (9:00 AM - 5:00 PM)
-- Meals: Regular intervals (breakfast 7-9 AM, lunch 12-1 PM, dinner 6-8 PM)
-- Social/Relaxation: Evenings (6:00 PM - 10:00 PM)
-- Avoid: Demanding activities after 10:00 PM
+internally calls an LLM with:
 
-## Troubleshooting
+- the raw message,  
+- optional referenceRange,  
+- the user’s time zone,
+- any known constraints (if available).
 
-### "Could not load config.json"
-- Ensure `config.json` exists with your API key
-- Check JSON format is correct
+```text
+aiInterpretAvailability (owner: User, message: String, referenceRange: TimeWindow?) : (windows: Set<TimeWindow>, explanation: String)
+  requires
+  - message is non-empty  
+  - referenceRange, if provided, has referenceRange.start < referenceRange.end  
 
-### "Error calling Gemini API"
-- Verify API key is correct
-- Check internet connection
-- Ensure API access is enabled in Google AI Studio
+  effects 
+  - no state mutation  
+  - returns:  
+    - windows: a set of candidate TimeWindows inferred from the message and referenceRange, respecting obvious semantics  
+    - explanation: a short textual explanation of how the message was interpreted
+```
 
-### Build Issues
-- Use `npm run build` to compile TypeScript
-- Check that all dependencies are installed with `npm install`
+**AI Update Snapshot From Text**
 
-## Next Steps
+  *Intended implementation:*
 
-Try extending the DayPlanner:
-- Add weekly scheduling
-- Implement activity categories
-- Add location information
-- Create a web interface
-- Add conflict resolution strategies
-- Implement recurring activities
+- uses aiInterpretAvailability to infer windows
+- validates that inferred windows are well-formed and non-overlapping
+- then applies updateSnapshot with those windows
 
-## Resources
+```text
+aiUpdateSnapshotFromText(owner: User, message: String, version: Number, referenceRange: TimeWindow?) : (snapshot: Snapshot, explanation: String)
+  requires
+  - same as `aiInterpretAvailability`  
+  - version ≥ current.version for owner, if a snapshot already exists  
 
-- [Google Generative AI Documentation](https://ai.google.dev/docs)
-- [TypeScript Documentation](https://www.typescriptlang.org/docs/)
+  effects 
+  - calls LLM to infer a set of windows from message and referenceRange  
+  - if the inferred windows are valid (non-overlapping, within referenceRange, etc.),  
+    - update or create the snapshot for owner as in updateSnapshot 
+  - returns the updated snapshot and a human-readable explanation of how the text was mapped to windows  
+```
+
+---
+
+---
+
+## Designing the User Interaction
+
+In a full UI, the typical flow would be:
+
+1. call `aiInterpretAvailability` to preview suggestions
+2. show suggested blocks + explanation to the user
+3. if accepted, call `aiUpdateSnapshotFromText` (or equivalent) to commit the changes.
+
+### Annotated UI Sketches
+
+Here are some UI Sketches I made to demonstrate my AI-augmentation.
+
+![NLP Availability](assets/NLP_Availability.pdf)
+
+![AI Interpreted TimeWindow](assets/AI_Interpreted_TimeWindow.pdf)
+
+![Final Availability Review](assets/Final_Availability_Review.pdf)
+
+---
+
+### Brief User Journey
+
+Bre enters:
+
+> “I’m free after lunch Thursday and anytime before 3 on Friday.”
+
+The system sends this to the LLM, which proposes two windows:
+
+Thu 1–6pm
+
+Fri 9am–3pm
+
+The validator confirms the times are well-formed.
+Brianna notices Thursday should end at 5pm instead of 6pm, edits it, and saves. The snapshot updates.
+
+Meanwhile, QuorumPoll for Saturday rehearsals refreshes feasible slots based on new availability.
+A slot that previously had insufficient members now meets the minimum cohort threshold.
+Brianna sees this reflected automatically in the feasibility view.
+
+The AI thus reduces the overhead of parsing and interpreting availability while keeping the user in full control.
+
+---
+
+---
+
+## Implementing My Concept
+
+### Code Repo for the Augmented Concept
+
+The following code files collectively implement my augmented concept:
+
+- [availability-types.ts](availability-types.ts)
+- [prompts.ts](prompts.ts)
+- [availability-llm.ts](availability-llm.ts)
+- [gemini-llm.ts](gemini-llm.ts)
+
+---
+
+### Driver to Execute Test Cases
+
+The driver to execute my test cases is my [availability-tests.ts](availability-tests.ts) file.
+
+Additionally, I set up a server at [server.ts](server.ts) to run tests before switching back to `availability-tests.ts`.
+
+---
+
+### The Concept Specification File
+
+As stated earlier in the PSET, the file [availability.spec](availability.spec) contains my AI-Augmented Concept Specification.
+
+---
+
+---
+
+## Exploring Richer Test Cases and Prompts
+
+### Test Cases & Scenarios
+
+See [availability-tests.ts](availability-tests.ts) and [availability.spec.ts](availability.spec.ts) for the concrete inputs and validation checks for the scenario and test cases.
+
+#### Scenario for Test Case 1 — Clear Weekday Evenings
+
+Three users describe relatively consistent weekday-evening availability, expressed as:
+
+- “free most weeknights after 6pm except Wednesday”
+- “Tuesday and Thursday after 5:30pm”
+- “Only Tue/Thu 6–8pm, plus Sunday 3–6pm”
+
+The goal of this test case is to observe whether the LLM can interpret structured but slightly varied descriptions and produce a complete, well-formed availability+overlaps JSON.
+
+---
+
+#### Scenario for Test Case 2 — Vague Afternoon/Evening Phrases
+
+Users provide intentionally ambiguous phrases, such as:
+
+- “after lunch,” “not too late at night”
+- “slammed in the afternoon,” “free later in the evening”
+- “early afternoon,” “before my rehearsal”
+
+This case tests whether the LLM can normalize vague natural language into concrete time blocks while still producing syntactically valid JSON.
+
+---
+
+#### Scenario for Test Case 3 — Dense Schedules with Exceptions
+
+This scenario contains tight constraints + exceptions:
+
+- Repeating daily class blocks
+- Lab blocks on specific days
+- Exception overrides (“except Thursday 3–4pm”)
+- Narrow morning windows (7–9am)
+- Scattered free time on different weekdays
+
+This scenario tests scale, complexity, and whether the model can still produce a fully valid JSON structure when instructions ask for many explicit blocks.
+
+---
+
+---
+
+### Prompt Variants
+
+1. Base Prompt
+
+Adds moderate guidance:
+
+- Example formatting
+- Clarification that blocks must be explicit and sorted
+- Mild constraints on how vague phrases should be interpreted
+
+Goal: test reliability under a typical, moderately-instructed scenario.
+
+2. Minimal Prompt
+
+A lightweight specification:
+
+- define the JSON structure and format but give minimal interpretation heuristics.
+
+Goal: test how well the LLM can infer reasonable time ranges on its own.
+
+3. Maximal Prompt
+
+Provides very detailed instructions:
+
+- How to merge or avoid splitting blocks
+- How to treat exceptions
+- How to normalize recurring weekly patterns
+- Strict schema constraints
+
+Goal: push the LLM to produce highly systematic, expanded schedules.
+
+---
+
+### Describing the Experiments
+
+#### Experimenting with Clear Explanation and Base Prompt
+
+**My approach:**
+
+I gave the model a moderately detailed prompt including block-formatting rules, overlap instructions, and clearer constraints.
+The goal was to obtain more consistent, less ambiguous interpretations while still keeping the output compact.
+
+**What worked:**
+
+The semantic interpretation was excellent.
+Even the partially returned JSON showed the correct structure:
+
+- Clear per-user availability blocks
+- Correct timestamp formatting
+- Reasonable overlaps for Tue/Thu evenings
+- The model clearly understood the structure and task.
+
+**What went wrong:**
+
+The model truncated its JSON mid-array, causing JSON.parse to fail.
+
+Example failure:
+
+  ```text
+  "availableUserIds": ["bre",
+  ```
+
+This caused a hard failure in my planner’s validation (intended behavior).
+
+**What issues remain:**
+
+The base prompt tends to produce outputs that are too long, increasing the chance of cutoff.
+The model still sometimes generates long expansions even for simple weekly schedules.
+
+I'd need a:
+
+- retry strategy,
+- shorter expected window, or
+- “prefer fewer, larger blocks” constraint
+to stabilize output.
+
+---
+
+#### Experimenting with Vague Wording and Minimal Prompt
+
+**My approach:**
+
+I provided the LLM only the essential JSON schema and asked it to translate vague natural-language messages into discrete availability blocks.
+I intentionally avoided giving it interpretation rules like “after lunch = 1pm” so I could observe its default reasoning.
+
+**What worked:**
+
+A lot!
+The model produced fully valid JSON on the first attempt.
+It interpreted ambiguous expressions reasonably:
+
+- “after lunch” → roughly 1pm onward
+- “not too late at night” → capped at ~8pm
+
+My validation pipeline (parseAndValidate) passed the output with no changes.
+Overlap detection behaved correctly with the normalized blocks.
+
+**What went wrong:**
+
+Without guidance, some interpretations were arbitrary (e.g., whether “evening” ends at 20:00 or later).
+Users could find some of these interpretations surprising without explanations.
+
+**What issues remain:**
+
+Minimal prompting yields semantic drift across runs.
+Small phrasing differences could change the entire schedule.
+For a real system, I’d need to expose explanations or let users correct windows.
+
+---
+
+#### Experimenting with the Dense and Complex Maximal Prompt
+
+**My approach:**
+
+I used the most detailed prompt variant, giving the LLM dense instructions about:
+
+- splitting vs. merging blocks
+- exception handling
+- consistent formatting
+- how to treat repeating weekday patterns
+
+My goal was to see whether “maximum structure” produced maximum correctness.
+
+**What worked:**
+
+The beginning of the model’s output shows extremely accurate interpretation:
+
+- It enumerated morning windows, afternoon windows, and the exceptions correctly.
+- It used ISO timestamps consistently.
+- It expanded repeated weekday patterns as requested.
+
+**What went wrong:**
+
+The JSON response was so long that it again truncated mid-object, failing validation.
+The maximal prompt led the model to produce dozens of tiny windows across Mon–Fri, which increased output size dramatically.
+
+**What issues remain:**
+
+Highly constrained prompts can backfire by causing the model to generate massive outputs.
+
+The system needs:
+
+- either compression constraints (“limit JSON to <400 tokens”),
+- or a two-step design (LLM -> intermediate semantics -> planner expands).
+
+This experiment highlights that more instruction does not always mean more reliability.
+
+---
+
+---
+
+## Adding Validators to My Code
+
+Issue 1: **LLM returns malformed or truncated JSON**
+
+Corresponding Validator:
+
+- parseAndValidate() first strips fences,
+  then does a strict JSON.parse, and
+  throws an error if the response is invalid.
+- This ensures that no partial or ambiguous data enters the system.
+
+Issue 2: **LLM may return blocks with inverted or invalid times**
+
+Corresponding Validator:
+
+- After parsing, I verify start < end for every block;
+  discard (or error on) blocks violating this constraint.
+- This protects against subtle LLM mistakes like identical timestamps or reversed ranges.
+
+Issue 3: **LLM may produce overlaps that don’t match availability**
+
+Corresponding Validator:
+
+- I recompute overlaps in TypeScript to ensure they match the availability returned by the LLM.
+- Any overlap whose start/end does not lie within all referenced user blocks is rejected.
+- This ensures structural integrity even if the model misunderstands overlap logic.
