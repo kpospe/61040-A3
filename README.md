@@ -101,8 +101,8 @@ capture up-to-date availability windows per user from either manual time ranges 
 
 - a user can update their availability either by:
 
-1. manually selecting concrete TimeWindows; or  
-2. typing natural-language descriptions of when they are free, which the system passes to an LLM along with scheduling context to infer candidate TimeWindows.
+  1. manually selecting concrete TimeWindows; or  
+  2. typing natural-language descriptions of when they are free, which the system passes to an LLM along with scheduling context to infer candidate TimeWindows.
 
 - The user can review and confirm these suggestions before they replace their snapshot, so the concept still stores only validated, structured windows.
 
@@ -126,7 +126,7 @@ a set of Snapshot with
 
 *(unchanged)*
 
-**actions (manual, unchanged)**
+**actions**
 
 ```text
 updateSnapshot (owner: User, windows: Set<TimeWindow>, version: Number): (snapshot: Snapshot)
@@ -151,12 +151,15 @@ get (owner: User): (windows: Set<TimeWindow>)
   effects  return windows for that snapshot (no mutation)
 ```
 
-**new AI-powered actions**
+*(manual, unchanged)*
+
+---
+
+### NEW AI-POWERED ACTIONS**
 
 **AI Interpret Availability**
 
 *Intended implementation:*
-
 internally calls an LLM with:
 
 - the raw message,  
@@ -167,23 +170,21 @@ internally calls an LLM with:
 ```text
 aiInterpretAvailability (owner: User, message: String, referenceRange: TimeWindow?) : (windows: Set<TimeWindow>, explanation: String)
   requires
-  - message is non-empty  
-  - referenceRange, if provided, has referenceRange.start < referenceRange.end  
-
+      - message is non-empty  
+      - referenceRange, if provided, has referenceRange.start < referenceRange.end  
   effects 
-  - no state mutation  
-  - returns:  
-    - windows: a set of candidate TimeWindows inferred from the message and referenceRange, respecting obvious semantics  
-    - explanation: a short textual explanation of how the message was interpreted
+      - no state mutation  
+      - returns:  
+        - windows: a set of candidate TimeWindows inferred from the message and referenceRange
+        - explanation: a short textual explanation of how the message was interpreted
 ```
 
 **AI Update Snapshot From Text**
 
-  *Intended implementation:*
-
-- uses aiInterpretAvailability to infer windows
-- validates that inferred windows are well-formed and non-overlapping
-- then applies updateSnapshot with those windows
+*Intended implementation:*
+  - uses aiInterpretAvailability to infer windows
+  - validates that inferred windows are well-formed and non-overlapping
+  - then applies updateSnapshot with those windows
 
 ```text
 aiUpdateSnapshotFromText(owner: User, message: String, version: Number, referenceRange: TimeWindow?) : (snapshot: Snapshot, explanation: String)
@@ -194,7 +195,8 @@ aiUpdateSnapshotFromText(owner: User, message: String, version: Number, referenc
   effects 
   - calls LLM to infer a set of windows from message and referenceRange  
   - if the inferred windows are valid (non-overlapping, within referenceRange, etc.),  
-    - update or create the snapshot for owner as in updateSnapshot 
+    - update or create the snapshot for owner as in updateSnapshot
+    - else, leave the existing snapshot unchanged
   - returns the updated snapshot and a human-readable explanation of how the text was mapped to windows  
 ```
 
@@ -213,6 +215,7 @@ In a full UI, the typical flow would be:
 ### Annotated UI Sketches
 
 Here are some UI Sketches I made to demonstrate my AI-augmentation.
+They show a full use case of vague/informal user input going to the LLM which interprets it and outputs timeWindows that the user can edit, accept, or cancel.
 
 ![NLP Availability](assets/NLP_Availability.pdf)
 
@@ -226,13 +229,17 @@ Here are some UI Sketches I made to demonstrate my AI-augmentation.
 
 Bre enters:
 
-> “I’m free after lunch Thursday and anytime before 3 on Friday.”
+```text
+“I’m free after lunch Thursday and anytime before 3 on Friday.”
+```
 
 The system sends this to the LLM, which proposes two windows:
 
+```code
 Thu 1–6pm
 
 Fri 9am–3pm
+```
 
 The validator confirms the times are well-formed.
 Brianna notices Thursday should end at 5pm instead of 6pm, edits it, and saves. The snapshot updates.
@@ -263,8 +270,14 @@ The following code files collectively implement my augmented concept:
 ### Driver to Execute Test Cases
 
 The driver to execute my test cases is my [availability-tests.ts](availability-tests.ts) file.
+It's tied in with [package.json](package.json) so I used it to run experiment 1 like this:
 
-Additionally, I set up a server at [server.ts](server.ts) to run tests before switching back to `availability-tests.ts`.
+```code
+npm run build
+npm run exp1
+```
+
+Additionally, I temporarily set up a small HTTP server in `server.ts` during development, but my primary driver for the experiments is `availability-tests.ts`.
 
 ---
 
@@ -282,7 +295,7 @@ As stated earlier in the PSET, the file [availability.spec](availability.spec) c
 
 See [availability-tests.ts](availability-tests.ts) and [availability.spec.ts](availability.spec.ts) for the concrete inputs and validation checks for the scenario and test cases.
 
-#### Scenario for Test Case 1 — Clear Weekday Evenings
+### Scenario for Test Case 1 — Clear
 
 Three users describe relatively consistent weekday-evening availability, expressed as:
 
@@ -290,11 +303,11 @@ Three users describe relatively consistent weekday-evening availability, express
 - “Tuesday and Thursday after 5:30pm”
 - “Only Tue/Thu 6–8pm, plus Sunday 3–6pm”
 
-The goal of this test case is to observe whether the LLM can interpret structured but slightly varied descriptions and produce a complete, well-formed availability+overlaps JSON.
+The goal of this test case is to observe whether the LLM can interpret structured but slightly varied descriptions and produce a complete, well-formed availability + overlaps JSON.
 
 ---
 
-#### Scenario for Test Case 2 — Vague Afternoon/Evening Phrases
+### Scenario for Test Case 2 — Vague
 
 Users provide intentionally ambiguous phrases, such as:
 
@@ -306,7 +319,7 @@ This case tests whether the LLM can normalize vague natural language into concre
 
 ---
 
-#### Scenario for Test Case 3 — Dense Schedules with Exceptions
+### Scenario for Test Case 3 — Dense
 
 This scenario contains tight constraints + exceptions:
 
@@ -324,7 +337,7 @@ This scenario tests scale, complexity, and whether the model can still produce a
 
 ### Prompt Variants
 
-1. Base Prompt
+**1. Base Prompt**
 
 Adds moderate guidance:
 
@@ -334,7 +347,7 @@ Adds moderate guidance:
 
 Goal: test reliability under a typical, moderately-instructed scenario.
 
-2. Minimal Prompt
+**2. Minimal Prompt**
 
 A lightweight specification:
 
@@ -342,7 +355,7 @@ A lightweight specification:
 
 Goal: test how well the LLM can infer reasonable time ranges on its own.
 
-3. Maximal Prompt
+**3. Maximal Prompt**
 
 Provides very detailed instructions:
 
@@ -357,7 +370,7 @@ Goal: push the LLM to produce highly systematic, expanded schedules.
 
 ### Describing the Experiments
 
-#### Experimenting with Clear Explanation and Base Prompt
+### Experimenting with Scenario 1 (Clear) + Base Prompt
 
 **My approach:**
 
@@ -400,7 +413,7 @@ to stabilize output.
 
 ---
 
-#### Experimenting with Vague Wording and Minimal Prompt
+### Experimenting with Scenario 2 (Vague) + Minimal Prompt
 
 **My approach:**
 
@@ -432,7 +445,7 @@ For a real system, I’d need to expose explanations or let users correct window
 
 ---
 
-#### Experimenting with the Dense and Complex Maximal Prompt
+### Experimenting with Scenario 3 (Dense) + Maximal Prompt
 
 **My approach:**
 
@@ -492,10 +505,17 @@ Corresponding Validator:
   discard (or error on) blocks violating this constraint.
 - This protects against subtle LLM mistakes like identical timestamps or reversed ranges.
 
-Issue 3: **LLM may produce overlaps that don’t match availability**
+Issue 3: **LLM may return overlaps that are inconsistent or missing**
 
 Corresponding Validator:
 
-- I recompute overlaps in TypeScript to ensure they match the availability returned by the LLM.
-- Any overlap whose start/end does not lie within all referenced user blocks is rejected.
-- This ensures structural integrity even if the model misunderstands overlap logic.
+In parseAndValidate, I require that each overlap has:
+
+- string start / end
+- availableUserIds that are all valid input user IDs.
+
+In plan, if the LLM returns no overlaps (or drops the field), I compute overlaps myself from the validated availability using a local helper.
+This ensures we either:
+
+- have type-safe overlaps from the model, or
+- fall back to a deterministic, local overlap computation.
